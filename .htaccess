@@ -1,0 +1,5 @@
+# Send every request to the public "web" folder.
+# This keeps config, uploads, runtime and vendor folders private.
+RewriteEngine on
+RewriteRule ^$ web/ [L]
+RewriteRule (.*) web/$1 [L]
