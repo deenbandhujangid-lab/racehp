@@ -43,13 +43,36 @@ class WhatsApp
         }
     }
 
+    /**
+     * Plain reply to a customer who has just written to the shop on WhatsApp (auto reply).
+     * @param string $from number as WhatsApp gives it, for example 919876543210
+     * @return bool true when WhatsApp accepted the message
+     */
+    public static function reply($from, $text)
+    {
+        $log = new WhatsappLog(['mobile' => mb_substr((string) $from, 0, 15), 'message' => $text, 'status' => 'not_set_up']);
+        try {
+            $cfg = Yii::$app->params['whatsapp'] ?? [];
+            if (!empty($cfg['enabled']) && !empty($cfg['token']) && !empty($cfg['phoneNumberId'])) {
+                $error = self::call($cfg, $from, $text, []);
+                $log->status = $error === null ? 'sent' : 'failed';
+                $log->error = $error === null ? null : mb_substr($error, 0, 250);
+            }
+            $log->save(false);
+        } catch (\Throwable $e) {
+            Yii::error('WhatsApp: ' . $e->getMessage(), __METHOD__);
+        }
+        return $log->status === 'sent';
+    }
+
     /** @return string|null error text, or null when the message was accepted */
     private static function call(array $cfg, $mobile, $text, array $templateValues)
     {
-        $to = '91' . substr(preg_replace('/\D/', '', (string) $mobile), -10);
+        $digits = preg_replace('/\D/', '', (string) $mobile);
+        $to = strlen($digits) > 10 ? $digits : '91' . $digits; // 10 digits = Indian number
         $payload = ['messaging_product' => 'whatsapp', 'to' => $to];
 
-        if (!empty($cfg['template'])) {
+        if (!empty($cfg['template']) && $templateValues) {
             // Approved template with 3 values: {{1}} name, {{2}} job number, {{3}} update text.
             $parameters = [];
             foreach ($templateValues as $value) {
