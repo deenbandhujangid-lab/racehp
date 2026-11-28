@@ -31,8 +31,6 @@ $waOn = !empty($wa['enabled']) && !empty($wa['token']) && !empty($wa['phoneNumbe
         <div class="col-sm-6"><?= $form->field($model, 'shop_whatsapp')->input('tel', ['maxlength' => 10, 'placeholder' => '10 digit number'])->hint('Customers chat on this number from the green WhatsApp button on the website.') ?></div>
         <div class="col-sm-6"><?= $form->field($model, 'shop_gstin')->textInput(['maxlength' => 20]) ?></div>
         <div class="col-12"><?= $form->field($model, 'shop_address')->textarea(['rows' => 2]) ?></div>
-        <div class="col-12"><?= $form->field($model, 'wa_auto_reply')->textarea(['rows' => 4])
-            ->hint('Sent automatically when a customer writes to the shop on WhatsApp (for example "Hi"). <b>{link}</b> becomes the booking form link and <b>{shop}</b> the shop name. The same person gets it once in 6 hours.') ?></div>
     </div>
 
     <div class="mt-3"><?= Html::submitButton('Save Settings', ['class' => 'btn btn-primary fw-bold px-4']) ?></div>
