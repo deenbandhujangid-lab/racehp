@@ -59,6 +59,16 @@ class SiteController extends Controller
         return $this->render('thanks', ['enquiryNo' => $no]);
     }
 
+    /** Invoice page for the customer. Opens only with the secret link sent on WhatsApp. */
+    public function actionInvoice($token)
+    {
+        $job = \app\models\ServiceJob::findOne(['invoice_token' => (string) $token]);
+        if (!$job || !$job->invoice_no) {
+            throw new \yii\web\NotFoundHttpException('Invoice not found.');
+        }
+        return $this->renderPartial('invoice', ['job' => $job]);
+    }
+
     public function actionLogin()
     {
         if (!Yii::$app->user->isGuest) {

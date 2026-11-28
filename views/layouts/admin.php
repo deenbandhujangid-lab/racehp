@@ -20,6 +20,7 @@ $menu = [
     'admin/job' => ['Jobs', ['/admin/job/index']],
     'admin/engineer' => ['Engineers', ['/admin/engineer/index']],
     'admin/report' => ['Reports', ['/admin/report/index']],
+    'admin/setting' => ['Settings', ['/admin/setting/index']],
 ];
 ob_start();
 ?>

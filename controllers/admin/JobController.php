@@ -16,7 +16,7 @@ use yii\web\NotFoundHttpException;
 
 class JobController extends BaseController
 {
-    protected $postOnly = ['assign', 'close', 'reopen', 'cancel'];
+    protected $postOnly = ['assign', 'close', 'reopen', 'cancel', 'charges', 'charge-add', 'charge-remove', 'invoice-generate', 'invoice-send'];
 
     public function actionIndex($q = null, $status = null, $group = null, $mode = null, $engineer = null)
     {
@@ -147,6 +147,63 @@ class JobController extends BaseController
             JobService::cancel($job, $this->admin(), $this->reason());
             return 'Job cancelled.';
         });
+    }
+
+    /** Service charge and freight charge. */
+    public function actionCharges($id)
+    {
+        return $this->run_($id, function ($job) {
+            $post = Yii::$app->request;
+            JobService::setCharges($job, $this->admin(), $post->post('service_charge'), $post->post('freight_charge'));
+            return 'Charges saved.';
+        });
+    }
+
+    /** One part or other charge. */
+    public function actionChargeAdd($id)
+    {
+        return $this->run_($id, function ($job) {
+            $post = Yii::$app->request;
+            JobService::addCharge($job, $this->admin(), (string) $post->post('type'), (string) $post->post('description'),
+                $post->post('qty'), $post->post('rate'));
+            return 'Charge added.';
+        });
+    }
+
+    public function actionChargeRemove($id, $charge)
+    {
+        return $this->run_($id, function ($job) use ($charge) {
+            JobService::removeCharge($job, $this->admin(), (int) $charge);
+            return 'Charge removed.';
+        });
+    }
+
+    public function actionInvoiceGenerate($id)
+    {
+        return $this->run_($id, function ($job) {
+            JobService::generateInvoice($job, $this->admin());
+            return "Invoice {$job->invoice_no} is ready.";
+        });
+    }
+
+    /** Sends the invoice (with the latest charges) to the customer again. */
+    public function actionInvoiceSend($id)
+    {
+        return $this->run_($id, function ($job) {
+            JobService::sendInvoice($job, $this->admin());
+            return "Invoice {$job->invoice_no} sent to the customer. See \"WhatsApp messages to customer\" below.";
+        });
+    }
+
+    /** Printable invoice. */
+    public function actionInvoice($id)
+    {
+        $job = $this->find($id);
+        if (!$job->invoice_no) {
+            $this->fail('The invoice is not made yet.');
+            return $this->redirect(['view', 'id' => $job->id]);
+        }
+        return $this->renderPartial('@app/views/site/invoice', ['job' => $job]);
     }
 
     private function run_($id, callable $work)

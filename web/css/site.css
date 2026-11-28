@@ -43,6 +43,11 @@ a { text-decoration: none; }
 .choice-group .btn { text-align: left; border-color: var(--line); background: #fff; color: #1f2937; }
 .choice-group .btn-check:checked + .btn { border-color: var(--brand); background: #eff4ff; color: var(--brand-dark); box-shadow: 0 0 0 1px var(--brand) inset; }
 
+/* WhatsApp chat button, bottom right of every public page */
+.wa-float { position: fixed; right: 18px; bottom: 18px; z-index: 1030; width: 58px; height: 58px; border-radius: 50%; background: #25d366; display: flex; align-items: center; justify-content: center; box-shadow: 0 8px 20px rgba(0, 0, 0, .28); transition: transform .12s; }
+.wa-float:hover { transform: scale(1.08); }
+@media print { .wa-float { display: none; } }
+
 /* ---------- admin ---------- */
 .flow { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .25rem; }
 .flow-step { flex: 1 0 150px; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .75rem .9rem; color: inherit; position: relative; }

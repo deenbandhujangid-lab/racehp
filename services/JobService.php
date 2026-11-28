@@ -9,6 +9,7 @@ use app\models\Enquiry;
 use app\models\EnquiryForm;
 use app\models\JobAssignment;
 use app\models\JobAttachment;
+use app\models\JobCharge;
 use app\models\JobForm;
 use app\models\JobStatusHistory;
 use app\models\JobWorkLog;
@@ -192,6 +193,9 @@ class JobService
                 Notification::toAdmins("{$engineer->name} rejected job {$job->job_no}", 'admin/job/view:' . $job->id);
             }
         });
+        if ($accept) {
+            self::tellCustomer($job, $engineer);
+        }
     }
 
     /** Engineer moves the job to the next status. Only the allowed next step is accepted. */
@@ -206,6 +210,7 @@ class JobService
             $job->save(false);
             self::history($job, $engineer, $note ?: null);
         });
+        self::tellCustomer($job, $engineer);
     }
 
     public static function addNote(ServiceJob $job, User $engineer, string $note): void
@@ -266,6 +271,7 @@ class JobService
                 'admin/job/view:' . $job->id
             );
         });
+        self::tellCustomer($job, $engineer);
     }
 
     // ------------------------------------------------- Super Admin job actions
@@ -282,6 +288,10 @@ class JobService
             self::history($job, $admin, 'Reviewed and closed by Super Admin');
             AuditLog::add('job_closed', 'job', $job->id, $job->job_no);
         });
+        // The invoice is made automatically when there is something to bill.
+        if (!$job->invoice_no && $job->grandTotal() > 0) {
+            self::generateInvoice($job, $admin);
+        }
     }
 
     public static function reopen(ServiceJob $job, User $admin, ?string $reason): void
@@ -322,6 +332,164 @@ class JobService
             self::history($job, $admin, 'Cancelled: ' . $reason);
             AuditLog::add('job_cancelled', 'job', $job->id, $reason);
         });
+    }
+
+    // ------------------------------------------------------ Charges and invoice
+
+    /**
+     * Adds a part or other charge. The Super Admin can add until the job is closed;
+     * the engineer only while working on the job.
+     */
+    public static function addCharge(ServiceJob $job, User $user, string $type, string $description, $qty, $rate): JobCharge
+    {
+        self::mustEditCharges($job, $user);
+        $description = trim($description);
+        if (!isset(JobCharge::TYPES[$type])) {
+            throw new DomainException('Please select Part or Other charge.');
+        }
+        if ($description === '') {
+            throw new DomainException('Please write the name of the part or charge.');
+        }
+        if (!is_numeric($qty) || $qty <= 0 || $qty > 9999) {
+            throw new DomainException('Enter a valid quantity.');
+        }
+        if (!is_numeric($rate) || $rate < 0 || $rate > 9999999) {
+            throw new DomainException('Enter a valid price.');
+        }
+        $charge = new JobCharge([
+            'job_id' => $job->id,
+            'type' => $type,
+            'description' => mb_substr($description, 0, 200),
+            'qty' => round((float) $qty, 2),
+            'rate' => round((float) $rate, 2),
+            'amount' => round((float) $qty * (float) $rate, 2),
+            'added_by' => $user->id,
+        ]);
+        $charge->save(false);
+        unset($job->charges);
+        return $charge;
+    }
+
+    /** An engineer can remove only the lines that engineer added. */
+    public static function removeCharge(ServiceJob $job, User $user, int $chargeId): void
+    {
+        self::mustEditCharges($job, $user);
+        $where = ['id' => $chargeId, 'job_id' => $job->id];
+        if (!$user->isAdmin()) {
+            $where['added_by'] = $user->id;
+        }
+        $charge = JobCharge::findOne($where);
+        if (!$charge) {
+            throw new DomainException('This charge cannot be removed.');
+        }
+        $charge->delete();
+        unset($job->charges);
+    }
+
+    /** Super Admin sets the service charge (not below the minimum) and the freight charge. */
+    public static function setCharges(ServiceJob $job, User $admin, $serviceCharge, $freight): void
+    {
+        self::mustEditCharges($job, $admin);
+        if (!is_numeric($serviceCharge) || !is_numeric($freight) || $serviceCharge < 0 || $freight < 0
+            || $serviceCharge > 9999999 || $freight > 9999999) {
+            throw new DomainException('Enter valid amounts.');
+        }
+        $min = $job->minCharge();
+        if ((float) $serviceCharge < $min) {
+            throw new DomainException('The service charge cannot be less than the minimum '
+                . $job->service_mode . ' charge (Rs. ' . number_format($min, 2) . ').');
+        }
+        $job->service_charge = round((float) $serviceCharge, 2);
+        $job->freight_charge = round((float) $freight, 2);
+        $job->save(false);
+        AuditLog::add('job_charges', 'job', $job->id, "service {$job->service_charge}, freight {$job->freight_charge}");
+    }
+
+    /** Gives the job an invoice number (only once) and tells the customer on WhatsApp. */
+    public static function generateInvoice(ServiceJob $job, User $admin): void
+    {
+        if ($job->invoice_no) {
+            return;
+        }
+        if (!$job->canInvoice()) {
+            throw new DomainException('The invoice can be made after the engineer completes the work.');
+        }
+        if ($job->grandTotal() <= 0) {
+            throw new DomainException('Please add the charges first. The total is zero.');
+        }
+        self::transaction(function () use ($job) {
+            $db = Yii::$app->db;
+            // The row is locked, so two invoices never get the same number.
+            $seq = (int) $db->createCommand("SELECT value FROM settings WHERE name = 'invoice_seq' FOR UPDATE")->queryScalar() + 1;
+            $db->createCommand()->upsert('settings', ['name' => 'invoice_seq', 'value' => (string) $seq])->execute();
+
+            $job->service_charge = $job->serviceCharge(); // the minimum charge is fixed in the invoice
+            $job->invoice_no = sprintf('INV-%s-%05d', gmdate('Y'), $seq);
+            $job->invoice_at = time();
+            $job->invoice_token = Yii::$app->security->generateRandomString(32);
+            $job->save(false);
+            AuditLog::add('invoice_created', 'job', $job->id, $job->invoice_no);
+        });
+
+        self::invoiceMessage($job);
+    }
+
+    /**
+     * Sends the invoice to the customer on WhatsApp. The Super Admin or the job's engineer can do it,
+     * as many times as needed (for example after the charges were updated).
+     * The invoice is made first if it does not exist yet.
+     */
+    public static function sendInvoice(ServiceJob $job, User $user): void
+    {
+        if (!$user->isAdmin()) {
+            self::mustOwn($job, $user);
+        }
+        if (!$job->invoice_no) {
+            self::generateInvoice($job, $user); // this also sends the message
+            return;
+        }
+        self::invoiceMessage($job);
+    }
+
+    private static function invoiceMessage(ServiceJob $job): void
+    {
+        $text = "Your invoice {$job->invoice_no} is ready. Total amount: Rs. " . number_format($job->grandTotal(), 2) . '.';
+        if (Yii::$app instanceof \yii\web\Application) {
+            $text .= ' View invoice: ' . \yii\helpers\Url::to(['/site/invoice', 'token' => $job->invoice_token], true);
+        }
+        WhatsApp::notify($job->customer->mobile, $job->customer->name, $job->job_no, $text, $job->id);
+    }
+
+    private static function mustEditCharges(ServiceJob $job, User $user): void
+    {
+        if (!$job->chargesOpen()) {
+            throw new DomainException('Charges cannot be changed after the job is closed. Reopen the job to change them.');
+        }
+        if (!$user->isAdmin()) {
+            self::mustOwn($job, $user);
+            self::mustBeWorking($job);
+        }
+    }
+
+    /** WhatsApp message to the customer after the engineer changes the status. */
+    private static function tellCustomer(ServiceJob $job, User $engineer): void
+    {
+        $messages = [
+            'accepted' => "Engineer {$engineer->name} has accepted your job and will start soon.",
+            'on_the_way' => "Engineer {$engineer->name} is on the way to you.",
+            'reached_customer' => "Engineer {$engineer->name} has reached your location.",
+            'work_started' => 'The engineer has started the work.',
+            'device_received' => 'We have received your device at the shop.',
+            'diagnosis_started' => 'The engineer has started checking your device.',
+            'work_in_progress' => 'The repair work on your device is in progress.',
+            'on_hold' => 'The work is on hold for now. We will update you soon.',
+            'work_resumed' => 'The work has started again.',
+            'work_completed' => 'The work is completed. Thank you!',
+            'revisit_required' => 'One more visit is needed to finish the work. We will contact you.',
+        ];
+        if (isset($messages[$job->status])) {
+            WhatsApp::notify($job->customer->mobile, $job->customer->name, $job->job_no, $messages[$job->status], $job->id);
+        }
     }
 
     // ---------------------------------------------------------------- Helpers

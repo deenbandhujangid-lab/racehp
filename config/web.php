@@ -63,6 +63,7 @@ $config = [
                 '' => 'site/index',
                 'enquiry' => 'site/enquiry',
                 'login' => 'site/login',
+                'invoice/<token:[\w-]{20,}>' => 'site/invoice',
 
                 // REST API (for the future Flutter engineer app)
                 'GET api/v1/public/services' => 'api/v1/public/services',
@@ -74,7 +75,9 @@ $config = [
                 'GET api/v1/engineer/files/<id:\d+>' => 'api/v1/engineer/file',
                 'POST api/v1/engineer/logout' => 'api/v1/engineer/logout',
                 'GET api/v1/engineer/jobs/<id:\d+>' => 'api/v1/engineer/job',
-                'POST api/v1/engineer/jobs/<id:\d+>/<action:(accept|reject|status|work-log|attachments|complete)>'
+                'POST api/v1/engineer/jobs/<id:\d+>/charges' => 'api/v1/engineer/add-charge',
+                'POST api/v1/engineer/jobs/<id:\d+>/charges/<charge:\d+>/delete' => 'api/v1/engineer/remove-charge',
+                'POST api/v1/engineer/jobs/<id:\d+>/<action:(accept|reject|status|work-log|attachments|complete|invoice)>'
                     => 'api/v1/engineer/<action>',
             ],
         ],

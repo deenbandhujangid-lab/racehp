@@ -149,7 +149,24 @@ class EngineerController extends BaseApiController
             'photos' => [],
             'history' => [],
             'work_logs' => [],
+            'charges' => [],
         ];
+        $data['can_add_charges'] = $data['can_add_notes'];
+        $data['invoice'] = [
+            'can_send' => $job->canInvoice(),
+            'invoice_no' => $job->invoice_no,
+            'url' => $job->invoice_no ? \yii\helpers\Url::to(['/site/invoice', 'token' => $job->invoice_token], true) : null,
+            'service_charge' => $job->serviceCharge(),
+            'parts' => $job->chargesTotal('part'),
+            'other' => $job->chargesTotal('other'),
+            'freight' => (float) $job->freight_charge,
+            'total' => $job->grandTotal(),
+        ];
+        foreach ($job->charges as $c) {
+            $data['charges'][] = ['id' => (int) $c->id, 'type' => $c->type, 'description' => $c->description,
+                'qty' => (float) $c->qty, 'rate' => (float) $c->rate, 'amount' => (float) $c->amount,
+                'can_remove' => $data['can_add_charges'] && (int) $c->added_by === (int) $this->engineer->id];
+        }
         foreach ($job->allAttachments() as $a) {
             $data['photos'][] = ['id' => (int) $a->id, 'name' => $a->original_name, 'from_customer' => $a->uploaded_by === null];
         }
@@ -202,6 +219,31 @@ class EngineerController extends BaseApiController
     {
         return $this->act($id, function ($job) {
             JobService::addPhotos($job, $this->engineer, UploadedFile::getInstancesByName('photos'));
+        });
+    }
+
+    /** POST /api/v1/engineer/jobs/{id}/charges  {type: part|other, description, qty, rate} */
+    public function actionAddCharge($id)
+    {
+        return $this->act($id, function ($job) {
+            JobService::addCharge($job, $this->engineer, (string) $this->body('type'), (string) $this->body('description'),
+                $this->body('qty', 1), $this->body('rate'));
+        });
+    }
+
+    /** POST /api/v1/engineer/jobs/{id}/charges/{charge}/delete */
+    public function actionRemoveCharge($id, $charge)
+    {
+        return $this->act($id, function ($job) use ($charge) {
+            JobService::removeCharge($job, $this->engineer, (int) $charge);
+        });
+    }
+
+    /** POST /api/v1/engineer/jobs/{id}/invoice - makes the invoice if needed and sends it to the customer */
+    public function actionInvoice($id)
+    {
+        return $this->act($id, function ($job) {
+            JobService::sendInvoice($job, $this->engineer);
         });
     }
 

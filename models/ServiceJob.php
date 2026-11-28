@@ -19,6 +19,13 @@ namespace app\models;
  * @property string $status
  * @property string $admin_notes
  * @property int $completed_at
+ * @property float $service_charge
+ * @property float $freight_charge
+ * @property string $invoice_no
+ * @property int $invoice_at
+ * @property string $invoice_token
+ * @property JobCharge[] $charges
+ * @property WhatsappLog[] $whatsappLogs
  * @property int $created_at
  * @property int $updated_at
  * @property Customer $customer
@@ -93,6 +100,62 @@ class ServiceJob extends BaseRecord
             $rows[] = $h;
         }
         return $rows;
+    }
+
+    // ------------------------------------------------------------ Charges
+
+    public function getCharges()
+    {
+        return $this->hasMany(JobCharge::class, ['job_id' => 'id'])->orderBy(['id' => SORT_ASC]);
+    }
+
+    public function getWhatsappLogs()
+    {
+        return $this->hasMany(WhatsappLog::class, ['job_id' => 'id'])->orderBy(['id' => SORT_DESC]);
+    }
+
+    /** Minimum service charge for this kind of job (onsite / offsite), set by the Super Admin. */
+    public function minCharge()
+    {
+        return (float) Setting::get($this->service_mode . '_min_charge', 0);
+    }
+
+    /** Service charge of the job. It is never less than the minimum charge. */
+    public function serviceCharge()
+    {
+        if ($this->invoice_no) {
+            return (float) $this->service_charge; // fixed when the invoice was made
+        }
+        return max((float) $this->service_charge, $this->minCharge());
+    }
+
+    /** Sum of the parts ("part") or the other charges ("other"). */
+    public function chargesTotal($type)
+    {
+        $sum = 0;
+        foreach ($this->charges as $c) {
+            if ($c->type === $type) {
+                $sum += (float) $c->amount;
+            }
+        }
+        return $sum;
+    }
+
+    public function grandTotal()
+    {
+        return round($this->serviceCharge() + $this->chargesTotal('part') + $this->chargesTotal('other')
+            + (float) $this->freight_charge, 2);
+    }
+
+    /** Charges can be changed until the job is closed or cancelled. */
+    public function chargesOpen()
+    {
+        return !$this->isFinished();
+    }
+
+    public function canInvoice()
+    {
+        return in_array($this->status, ['work_completed', 'completed'], true);
     }
 
     /** Photos of the job plus the photos the customer sent with the enquiry. */

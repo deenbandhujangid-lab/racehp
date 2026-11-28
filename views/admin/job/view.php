@@ -92,6 +92,8 @@ $todo = [
             </div>
         <?php endif ?>
 
+        <?= $this->render('_charges', ['job' => $job]) ?>
+
         <div class="card mb-3">
             <div class="card-header">Work notes and photos</div>
             <div class="card-body">

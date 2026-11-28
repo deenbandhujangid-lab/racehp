@@ -44,7 +44,7 @@ class JobController extends Controller
             ],
             'verbs' => [
                 'class' => VerbFilter::class,
-                'actions' => array_fill_keys(['accept', 'reject', 'status', 'note', 'photo'], ['post']),
+                'actions' => array_fill_keys(['accept', 'reject', 'status', 'note', 'photo', 'charge-add', 'charge-remove', 'invoice-send'], ['post']),
             ],
         ];
     }
@@ -118,6 +118,33 @@ class JobController extends Controller
         return $this->do($id, function ($job) {
             JobService::addPhotos($job, $this->me(), UploadedFile::getInstancesByName('photos'));
             return 'Photo uploaded.';
+        });
+    }
+
+    public function actionChargeAdd($id)
+    {
+        return $this->do($id, function ($job) {
+            $post = Yii::$app->request;
+            JobService::addCharge($job, $this->me(), (string) $post->post('type'), (string) $post->post('description'),
+                $post->post('qty'), $post->post('rate'));
+            return 'Charge added.';
+        });
+    }
+
+    public function actionChargeRemove($id, $charge)
+    {
+        return $this->do($id, function ($job) use ($charge) {
+            JobService::removeCharge($job, $this->me(), (int) $charge);
+            return 'Charge removed.';
+        });
+    }
+
+    /** Makes the invoice if needed and sends it to the customer on WhatsApp. */
+    public function actionInvoiceSend($id)
+    {
+        return $this->do($id, function ($job) {
+            JobService::sendInvoice($job, $this->me());
+            return "Invoice {$job->invoice_no} is ready and sent to the customer.";
         });
     }
 

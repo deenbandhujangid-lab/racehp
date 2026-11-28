@@ -29,8 +29,20 @@ class H
     /** WhatsApp chat link for an Indian 10 digit mobile number, with an optional ready message. */
     public static function waUrl($mobile, $text = null)
     {
-        $url = 'https://wa.me/91' . preg_replace('/\D/', '', (string) $mobile);
+        $url = 'https://wa.me/91' . substr(preg_replace('/\D/', '', (string) $mobile), -10);
         return $text ? $url . '?text=' . rawurlencode($text) : $url;
+    }
+
+    /** Amount in rupees, for example "Rs. 1,250.00". */
+    public static function money($amount)
+    {
+        return '₹' . number_format((float) $amount, 2);
+    }
+
+    /** The shop's WhatsApp number for customers (Settings page, or the shop phone). */
+    public static function shopWhatsapp()
+    {
+        return \app\models\Setting::get('shop_whatsapp') ?: (Yii::$app->params['shopPhone'] ?: null);
     }
 
     /** Google Maps search link for an address (no API key needed). */

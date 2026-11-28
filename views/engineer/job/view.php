@@ -144,6 +144,64 @@ if ($pos === false) {
     </div>
 <?php endif ?>
 
+<?php $charges = $job->charges ?>
+<?php if ($working || $charges): ?>
+    <div class="card p-3 mb-3">
+        <div class="fw-bold mb-2">Parts and other charges</div>
+        <?php foreach ($charges as $ch): ?>
+            <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+                <div>
+                    <div><?= Html::encode($ch->description) ?></div>
+                    <div class="muted small"><?= $ch->type === 'part' ? 'Part' : 'Other charge' ?> &middot; <?= (float) $ch->qty ?> x <?= H::money($ch->rate) ?></div>
+                </div>
+                <div class="d-flex align-items-center gap-2">
+                    <b><?= H::money($ch->amount) ?></b>
+                    <?php if ($working && (int) $ch->added_by === (int) Yii::$app->user->id): ?>
+                        <?= Html::beginForm(['charge-remove', 'id' => $job->id, 'charge' => $ch->id], 'post', ['onsubmit' => "return confirm('Remove this charge?')"]) ?>
+                        <button class="btn btn-sm btn-outline-danger" title="Remove">✖</button>
+                        <?= Html::endForm() ?>
+                    <?php endif ?>
+                </div>
+            </div>
+        <?php endforeach ?>
+        <?php if (!$charges): ?><div class="muted small mb-2">No parts or charges added yet.</div><?php endif ?>
+
+        <?php if ($working): ?>
+            <?= Html::beginForm(['charge-add', 'id' => $job->id], 'post', ['class' => 'row g-2 mt-1']) ?>
+            <div class="col-12"><?= Html::dropDownList('type', 'part', ['part' => 'Part', 'other' => 'Other charge'], ['class' => 'form-select']) ?></div>
+            <div class="col-12"><?= Html::textInput('description', '', ['class' => 'form-control', 'placeholder' => 'Name, e.g. 500GB SSD', 'required' => true, 'maxlength' => 200]) ?></div>
+            <div class="col-4"><?= Html::input('number', 'qty', 1, ['class' => 'form-control', 'min' => '0.01', 'step' => '0.01', 'required' => true, 'title' => 'Quantity']) ?></div>
+            <div class="col-8"><?= Html::input('number', 'rate', '', ['class' => 'form-control', 'placeholder' => 'Price of one (₹)', 'min' => 0, 'step' => '0.01', 'required' => true]) ?></div>
+            <div class="col-12 d-grid"><button class="btn btn-outline-primary">Add Charge</button></div>
+            <?= Html::endForm() ?>
+            <div class="muted small mt-2">The shop adds the service charge and makes the invoice.</div>
+        <?php endif ?>
+    </div>
+<?php endif ?>
+
+<?php if ($job->canInvoice()): ?>
+    <div class="card p-3 mb-3">
+        <div class="fw-bold mb-2">Invoice <?= $job->invoice_no ? '· ' . Html::encode($job->invoice_no) : '' ?></div>
+        <div class="d-flex justify-content-between"><span>Service charge</span><span><?= H::money($job->serviceCharge()) ?></span></div>
+        <div class="d-flex justify-content-between"><span>Parts</span><span><?= H::money($job->chargesTotal('part')) ?></span></div>
+        <div class="d-flex justify-content-between"><span>Other charges</span><span><?= H::money($job->chargesTotal('other')) ?></span></div>
+        <div class="d-flex justify-content-between"><span>Freight</span><span><?= H::money($job->freight_charge) ?></span></div>
+        <div class="d-flex justify-content-between fw-bold fs-5 border-top mt-2 pt-2"><span>Total</span><span><?= H::money($job->grandTotal()) ?></span></div>
+
+        <div class="d-grid gap-2 mt-3">
+            <?= Html::beginForm(['invoice-send', 'id' => $job->id], 'post', ['class' => 'd-grid']) ?>
+            <button class="btn btn-primary btn-big">🧾 <?= $job->invoice_no ? 'Send Invoice Again' : 'Make and Send Invoice' ?></button>
+            <?= Html::endForm() ?>
+            <?php if ($job->invoice_no): ?>
+                <?php $invLink = Url::to(['/site/invoice', 'token' => $job->invoice_token], true) ?>
+                <a class="btn btn-outline-primary" target="_blank" href="<?= Html::encode($invLink) ?>">View Invoice</a>
+                <a class="btn btn-outline-success" target="_blank" rel="noopener" href="<?= Html::encode(H::waUrl($c->mobile, "Hello {$c->name}, your invoice {$job->invoice_no} for job {$job->job_no} is ready. Total: Rs. " . number_format($job->grandTotal(), 2) . ". View invoice: $invLink")) ?>">💬 Send from my WhatsApp</a>
+            <?php endif ?>
+        </div>
+        <div class="muted small mt-2">If a charge is wrong, ask the shop to correct it, then send the invoice again.</div>
+    </div>
+<?php endif ?>
+
 <?php $myLogs = $job->getWorkLogs()->where(['engineer_id' => Yii::$app->user->id])->all() ?>
 <?php if ($myLogs): ?>
     <div class="card p-3 mb-3">

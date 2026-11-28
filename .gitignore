@@ -38,3 +38,6 @@ tests/_support/_generated
 /uploads/*
 /runtime/*
 /web/assets/*
+
+# live server package (has live passwords) - never commit
+/deploy/
