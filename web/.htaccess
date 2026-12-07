@@ -2,3 +2,6 @@ RewriteEngine on
 RewriteCond %{REQUEST_FILENAME} !-d
 RewriteCond %{REQUEST_FILENAME} !-f
 RewriteRule . index.php [L]
+
+# Pass the engineer app's login token through to PHP (needed on some hosts).
+SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1

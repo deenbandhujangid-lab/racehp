@@ -30,6 +30,9 @@ ob_start();
     <a class="<?= $current === 'engineer/job' ? 'active' : '' ?>" href="<?= Url::to(['/engineer/job/index']) ?>">
         <span class="i">📋</span>My Jobs
     </a>
+    <a class="<?= $current === 'engineer/part' ? 'active' : '' ?>" href="<?= Url::to(['/engineer/part/index']) ?>">
+        <span class="i">🧰</span>My Parts
+    </a>
     <a class="<?= $current === 'engineer/profile' ? 'active' : '' ?>" href="<?= Url::to(['/engineer/profile/index']) ?>">
         <span class="i">👤</span>Profile
     </a>

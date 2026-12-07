@@ -1,6 +1,6 @@
 <?php
 /**
- * Job page: charges, invoice and WhatsApp messages sent to the customer.
+ * Job page: charges and invoice.
  *
  * @var yii\web\View $this
  * @var app\models\ServiceJob $job
@@ -8,12 +8,12 @@
 
 use app\helpers\H;
 use app\models\JobCharge;
+use app\services\CustomerMessage;
 use yii\helpers\Html;
 use yii\helpers\Url;
 
 $open = $job->chargesOpen();
 $min = $job->minCharge();
-$c = $job->customer;
 ?>
 <div class="card mb-3" id="charges">
     <div class="card-header d-flex justify-content-between align-items-center">
@@ -46,14 +46,14 @@ $c = $job->customer;
                         <td>
                             <span class="badge text-bg-light border"><?= JobCharge::TYPES[$ch->type] ?? 'Other' ?></span>
                             <?= Html::encode($ch->description) ?>
-                            <?php if ($ch->addedBy): ?><div class="muted small">Added by <?= Html::encode($ch->addedBy->name) ?></div><?php endif ?>
+                            <?php if ($ch->addedBy): ?><div class="muted small"><?= $ch->part_id ? 'Used from the stock of' : 'Added by' ?> <?= Html::encode($ch->addedBy->name) ?></div><?php endif ?>
                         </td>
                         <td class="text-end"><?= (float) $ch->qty ?></td>
                         <td class="text-end"><?= H::money($ch->rate) ?></td>
                         <td class="text-end"><?= H::money($ch->amount) ?></td>
                         <td class="text-end">
                             <?php if ($open): ?>
-                                <?= Html::beginForm(['charge-remove', 'id' => $job->id, 'charge' => $ch->id], 'post', ['onsubmit' => "return confirm('Remove this charge?')"]) ?>
+                                <?= Html::beginForm(['charge-remove', 'id' => $job->id, 'charge' => $ch->id], 'post', ['onsubmit' => "return confirm('" . ($ch->part_id ? 'Remove this part? It goes back to the stock of the engineer.' : 'Remove this charge?') . "')"]) ?>
                                 <button class="btn btn-sm btn-outline-danger" title="Remove">✖</button>
                                 <?= Html::endForm() ?>
                             <?php endif ?>
@@ -100,15 +100,11 @@ $c = $job->customer;
 
         <hr>
         <?php if ($job->invoice_no): ?>
-            <?php $link = Url::to(['/site/invoice', 'token' => $job->invoice_token], true) ?>
             <div class="d-flex flex-wrap gap-2">
                 <a class="btn btn-primary fw-bold" target="_blank" href="<?= Url::to(['invoice', 'id' => $job->id]) ?>">🧾 View / Print Invoice</a>
-                <a class="btn btn-outline-success" target="_blank" rel="noopener" href="<?= Html::encode(H::waUrl($c->mobile, "Hello {$c->name}, your invoice {$job->invoice_no} for job {$job->job_no} is ready. Total: Rs. " . number_format($job->grandTotal(), 2) . ". View invoice: $link")) ?>">💬 Send Invoice on WhatsApp</a>
-                <?= Html::beginForm(['invoice-send', 'id' => $job->id]) ?>
-                <button class="btn btn-outline-primary">🔁 Send Updated Invoice (auto)</button>
-                <?= Html::endForm() ?>
+                <a class="btn btn-success fw-bold" target="_blank" rel="noopener" href="<?= Html::encode(CustomerMessage::url($job, CustomerMessage::invoice($job))) ?>">💬 Send Invoice on WhatsApp</a>
             </div>
-            <div class="muted small mt-2">Invoice made on <?= H::dt($job->invoice_at) ?>. The invoice always shows the latest charges, so after an update just send it again.</div>
+            <div class="muted small mt-2">Invoice made on <?= H::dt($job->invoice_at) ?>. WhatsApp opens with the message and the invoice link already written, you only press Send. The invoice always shows the latest charges, so after an update just send it again.</div>
         <?php elseif ($job->canInvoice()): ?>
             <?= Html::beginForm(['invoice-generate', 'id' => $job->id]) ?>
             <button class="btn btn-primary fw-bold">🧾 Generate Invoice</button>
@@ -119,29 +115,3 @@ $c = $job->customer;
         <?php endif ?>
     </div>
 </div>
-
-<?php $logs = $job->whatsappLogs ?>
-<?php if ($logs): ?>
-    <div class="card mb-3">
-        <div class="card-header">WhatsApp messages to customer</div>
-        <div class="list-group list-group-flush">
-            <?php foreach (array_slice($logs, 0, 15) as $log): ?>
-                <div class="list-group-item">
-                    <div class="small"><?= Html::encode($log->message) ?></div>
-                    <div class="d-flex justify-content-between align-items-center mt-1">
-                        <span class="muted small"><?= H::dt($log->created_at) ?></span>
-                        <?php if ($log->status === 'sent'): ?>
-                            <span class="badge text-bg-success">Sent</span>
-                        <?php else: ?>
-                            <span>
-                                <span class="badge text-bg-<?= $log->status === 'failed' ? 'danger' : 'secondary' ?>" title="<?= Html::encode($log->error) ?>"><?= $log->status === 'failed' ? 'Failed' : 'Not sent (WhatsApp not set up)' ?></span>
-                                <a class="btn btn-sm btn-outline-success ms-1" target="_blank" rel="noopener" href="<?= Html::encode(H::waUrl($log->mobile, $log->message)) ?>">Send by hand</a>
-                            </span>
-                        <?php endif ?>
-                    </div>
-                    <?php if ($log->status === 'failed' && $log->error): ?><div class="text-danger small"><?= Html::encode($log->error) ?></div><?php endif ?>
-                </div>
-            <?php endforeach ?>
-        </div>
-    </div>
-<?php endif ?>

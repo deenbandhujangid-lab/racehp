@@ -1,6 +1,6 @@
 <?php
 /**
- * Settings: minimum charges, WhatsApp, invoice details.
+ * Settings: minimum charges, shop WhatsApp number, invoice details.
  *
  * @var yii\web\View $this
  * @var app\models\SettingForm $model
@@ -10,8 +10,6 @@ use yii\bootstrap5\ActiveForm;
 use yii\helpers\Html;
 
 $this->title = 'Settings';
-$wa = Yii::$app->params['whatsapp'] ?? [];
-$waOn = !empty($wa['enabled']) && !empty($wa['token']) && !empty($wa['phoneNumberId']);
 ?>
 <h1 class="page-title mb-3">Settings</h1>
 
@@ -37,12 +35,7 @@ $waOn = !empty($wa['enabled']) && !empty($wa['token']) && !empty($wa['phoneNumbe
     <?php ActiveForm::end() ?>
 </div>
 
-<div class="alert alert-<?= $waOn ? 'success' : 'warning' ?>" style="max-width: 860px">
-    <?php if ($waOn): ?>
-        ✅ Automatic WhatsApp messages to customers are <b>ON</b>.
-    <?php else: ?>
-        ⚠ Automatic WhatsApp messages to customers are <b>not set up yet</b>. Messages are saved in the job page and can be
-        sent by hand with one click. To send them automatically, the developer must add the WhatsApp Cloud API keys in
-        <code>config/params.php</code>.
-    <?php endif ?>
+<div class="alert alert-light border" style="max-width: 860px">
+    💬 Messages to customers are sent by hand from WhatsApp. On the job page press the green WhatsApp button:
+    the message is already written, you only press Send.
 </div>

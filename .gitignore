@@ -41,3 +41,6 @@ tests/_support/_generated
 
 # live server package (has live passwords) - never commit
 /deploy/
+
+# written on the live server by the GitHub deploy - never commit
+/config/live.php

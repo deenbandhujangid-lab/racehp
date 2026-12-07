@@ -7,6 +7,15 @@ $db = require __DIR__ . '/db.php';
 // so "/web" is removed from the links the app creates.
 $baseUrl = preg_replace('#/web$#', '', (new \yii\web\Request())->getBaseUrl());
 
+// Secret key that signs the cookies. Every server makes its own key the first time and keeps it in
+// runtime/ (not in git, never uploaded), so the key of the live server is not in the code.
+$keyFile = dirname(__DIR__) . '/runtime/cookie.key';
+if (!is_file($keyFile) && ($handle = @fopen($keyFile, 'x'))) { // "x": only the first visitor makes the file
+    fwrite($handle, bin2hex(random_bytes(32)));
+    fclose($handle);
+}
+$cookieKey = trim((string) file_get_contents($keyFile));
+
 $config = [
     'id' => 'racehp-service',
     'name' => $params['shopName'],
@@ -29,7 +38,7 @@ $config = [
     'components' => [
         'request' => [
             'baseUrl' => $baseUrl,
-            'cookieValidationKey' => 'DEj6Ci72oEpurA8lXsQfkkC2kco454q8',
+            'cookieValidationKey' => $cookieKey,
             'parsers' => [
                 'application/json' => \yii\web\JsonParser::class,
             ],
@@ -71,13 +80,14 @@ $config = [
                 'POST api/v1/engineer/login' => 'api/v1/engineer/login',
                 'GET api/v1/engineer/my-jobs' => 'api/v1/engineer/my-jobs',
                 'GET api/v1/engineer/me' => 'api/v1/engineer/me',
+                'GET api/v1/engineer/parts' => 'api/v1/engineer/parts',
                 'GET api/v1/engineer/notifications' => 'api/v1/engineer/notifications',
                 'GET api/v1/engineer/files/<id:\d+>' => 'api/v1/engineer/file',
                 'POST api/v1/engineer/logout' => 'api/v1/engineer/logout',
                 'GET api/v1/engineer/jobs/<id:\d+>' => 'api/v1/engineer/job',
                 'POST api/v1/engineer/jobs/<id:\d+>/charges' => 'api/v1/engineer/add-charge',
                 'POST api/v1/engineer/jobs/<id:\d+>/charges/<charge:\d+>/delete' => 'api/v1/engineer/remove-charge',
-                'POST api/v1/engineer/jobs/<id:\d+>/<action:(accept|reject|status|work-log|attachments|complete|invoice)>'
+                'POST api/v1/engineer/jobs/<id:\d+>/<action:(accept|reject|status|work-log|attachments|complete|invoice|use-part)>'
                     => 'api/v1/engineer/<action>',
             ],
         ],

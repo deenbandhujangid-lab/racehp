@@ -1,0 +1,114 @@
+name: Deploy Racehp Service Center to Hostinger
+
+# Every push to "main" goes live: files are uploaded by FTP, then the live database is updated.
+# It can also be started by hand: GitHub > Actions > this workflow > "Run workflow".
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Two deploys never run at the same time.
+concurrency:
+  group: deploy-live
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # A PHP file with a typing mistake would break the live site, so it stops here.
+      - name: Check PHP files
+        run: |
+          find . -name '*.php' -not -path './vendor/*' -print0 | xargs -0 -n1 php -l > /dev/null
+          echo "All PHP files are OK."
+
+      # config/live.php exists only on the live server (it is not in git).
+      # It holds the fingerprint of DEPLOY_TOKEN, so only this workflow can start the database update.
+      - name: Write the live-only config file
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$DEPLOY_TOKEN" ]; then
+            echo "Add the DEPLOY_TOKEN secret on GitHub (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          HASH=$(printf '%s' "$DEPLOY_TOKEN" | sha256sum | cut -d' ' -f1)
+          printf "<?php\n// Written by the GitHub deploy. Do not edit and do not commit.\nreturn ['deployTokenHash' => '%s'];\n" "$HASH" > config/live.php
+
+      # Uploads the project to the "race" folder of the live server (race.giftkoo.com).
+      # Only changed files are uploaded after the first time.
+      #
+      # NOT uploaded, so the live server keeps its own copy:
+      #   config/db.php   - live database name and password
+      #   web/index.php   - live mode (errors are not shown to visitors)
+      #   vendor/         - not in git; already on the server. When composer.json / composer.lock
+      #                     change, upload the vendor folder by hand (zip in the Hostinger File Manager).
+      #   uploads/, runtime/ - customer photos, logs, cookie key: not in git, never touched.
+      # Also not uploaded: the Android app source, the APK and the documents (not needed on the server).
+      - name: Upload files by FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          local-dir: ./
+          # The FTP account opens inside public_html, so this is public_html/race.
+          server-dir: ./race/
+          exclude: |
+            **/.git*
+            **/.git*/**
+            config/db.php
+            config/test.php
+            config/test_db.php
+            web/index.php
+            vendor/**
+            engineer_app/**
+            deploy/**
+            *.apk
+            *.md
+            .bowerrc
+            .editorconfig
+
+      # Updates the live database: runs only NEW migration files (adds tables / columns).
+      # It never deletes live data. No SSH needed: it calls a secret address on the live site
+      # (controllers/DeployController.php). It tries a few times because the server can take
+      # some seconds to start using the new PHP files.
+      - name: Update live database
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        run: |
+          if [ -z "$SITE_URL" ]; then
+            echo "Files are uploaded, but the database was NOT updated:"
+            echo "add the SITE_URL secret on GitHub (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          for try in 1 2 3 4 5 6; do
+            CODE=$(curl -sS -o result.txt -w '%{http_code}' -X POST -H "X-Deploy-Token: $DEPLOY_TOKEN" "$SITE_URL/deploy/migrate" || echo 000)
+            if [ "$CODE" = "200" ]; then
+              tail -n 40 result.txt
+              exit 0
+            fi
+            echo "Try $try: the server answered $CODE."
+            if [ "$CODE" = "500" ]; then
+              tail -n 40 result.txt
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "The database was NOT updated. Open the site and check it."
+          exit 1
+
+      - name: Check that the live site opens
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+        run: |
+          CODE=$(curl -sS -o /dev/null -w '%{http_code}' "$SITE_URL/login")
+          echo "Login page answered $CODE."
+          [ "$CODE" = "200" ]

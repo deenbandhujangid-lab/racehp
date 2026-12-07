@@ -25,7 +25,6 @@ namespace app\models;
  * @property int $invoice_at
  * @property string $invoice_token
  * @property JobCharge[] $charges
- * @property WhatsappLog[] $whatsappLogs
  * @property int $created_at
  * @property int $updated_at
  * @property Customer $customer
@@ -107,11 +106,6 @@ class ServiceJob extends BaseRecord
     public function getCharges()
     {
         return $this->hasMany(JobCharge::class, ['job_id' => 'id'])->orderBy(['id' => SORT_ASC]);
-    }
-
-    public function getWhatsappLogs()
-    {
-        return $this->hasMany(WhatsappLog::class, ['job_id' => 'id'])->orderBy(['id' => SORT_DESC]);
     }
 
     /** Minimum service charge for this kind of job (onsite / offsite), set by the Super Admin. */

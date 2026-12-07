@@ -19,6 +19,7 @@ $menu = [
     'admin/enquiry' => ['Enquiries', ['/admin/enquiry/index']],
     'admin/job' => ['Jobs', ['/admin/job/index']],
     'admin/engineer' => ['Engineers', ['/admin/engineer/index']],
+    'admin/part' => ['Parts', ['/admin/part/index']],
     'admin/report' => ['Reports', ['/admin/report/index']],
     'admin/setting' => ['Settings', ['/admin/setting/index']],
 ];

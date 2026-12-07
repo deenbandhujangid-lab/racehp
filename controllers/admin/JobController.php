@@ -16,7 +16,7 @@ use yii\web\NotFoundHttpException;
 
 class JobController extends BaseController
 {
-    protected $postOnly = ['assign', 'close', 'reopen', 'cancel', 'charges', 'charge-add', 'charge-remove', 'invoice-generate', 'invoice-send'];
+    protected $postOnly = ['assign', 'close', 'reopen', 'cancel', 'charges', 'charge-add', 'charge-remove', 'invoice-generate'];
 
     public function actionIndex($q = null, $status = null, $group = null, $mode = null, $engineer = null)
     {
@@ -129,7 +129,7 @@ class JobController extends BaseController
     {
         return $this->run_($id, function ($job) {
             JobService::close($job, $this->admin());
-            return 'Job closed as Completed.';
+            return 'Job closed as Completed.' . ($job->invoice_no ? ' Send the invoice to the customer with the green WhatsApp button.' : '');
         });
     }
 
@@ -182,16 +182,7 @@ class JobController extends BaseController
     {
         return $this->run_($id, function ($job) {
             JobService::generateInvoice($job, $this->admin());
-            return "Invoice {$job->invoice_no} is ready.";
-        });
-    }
-
-    /** Sends the invoice (with the latest charges) to the customer again. */
-    public function actionInvoiceSend($id)
-    {
-        return $this->run_($id, function ($job) {
-            JobService::sendInvoice($job, $this->admin());
-            return "Invoice {$job->invoice_no} sent to the customer. See \"WhatsApp messages to customer\" below.";
+            return "Invoice {$job->invoice_no} is ready. Now send it to the customer with the green WhatsApp button.";
         });
     }
 

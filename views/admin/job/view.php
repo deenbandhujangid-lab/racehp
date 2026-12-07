@@ -159,6 +159,8 @@ $todo = [
             </div>
         </div>
 
+        <?= $this->render('_whatsapp', ['job' => $job]) ?>
+
         <?php if (in_array($job->status, ['work_completed', 'completed']) || !$job->isFinished()): ?>
             <div class="card mb-3">
                 <div class="card-header">Actions</div>

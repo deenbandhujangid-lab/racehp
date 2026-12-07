@@ -132,6 +132,18 @@ class LoadError extends StatelessWidget {
   }
 }
 
+/// Rupees, for example "₹2500" or "₹99.50".
+String money(dynamic value) {
+  final n = value is num ? value : (num.tryParse(value.toString()) ?? 0);
+  return '₹${n.toStringAsFixed(n % 1 == 0 ? 0 : 2)}';
+}
+
+/// A quantity without a useless ".0", for example "2".
+String qtyText(dynamic value) {
+  final n = value is num ? value : (num.tryParse(value.toString()) ?? 0);
+  return n % 1 == 0 ? n.toInt().toString() : n.toString();
+}
+
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /// Server time (UTC text) -> "25 Nov 2026, 03:11 PM" in the phone's time zone.

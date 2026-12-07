@@ -19,7 +19,8 @@ class Notification extends BaseRecord
 
     public static function send($userId, $title, $url = null)
     {
-        (new static(['user_id' => $userId, 'title' => $title, 'url' => $url]))->save(false);
+        $title = trim(preg_replace('/\s+/', ' ', (string) $title));
+        (new static(['user_id' => $userId, 'title' => mb_substr($title, 0, 250), 'url' => $url]))->save(false);
     }
 
     public static function toAdmins($title, $url = null)

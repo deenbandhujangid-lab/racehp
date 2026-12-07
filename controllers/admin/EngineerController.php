@@ -19,6 +19,9 @@ class EngineerController extends BaseController
             'engineers' => User::find()->with('profile', 'activeJobs')
                 ->where(['role' => 'engineer'])->orderBy(['is_active' => SORT_DESC, 'name' => SORT_ASC])->all(),
             'categories' => ServiceCategory::options(),
+            // engineer id => how many parts the engineer has in hand
+            'partsInHand' => \app\models\EngineerPart::find()->select('SUM(qty)')->where(['>', 'qty', 0])
+                ->groupBy('engineer_id')->indexBy('engineer_id')->column(),
         ]);
     }
 

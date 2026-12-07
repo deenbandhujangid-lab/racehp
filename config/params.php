@@ -14,16 +14,4 @@ return [
     'uploadExtensions' => ['jpg', 'jpeg', 'png', 'webp'],
     'uploadMaxFiles' => 5,
 
-    // Automatic WhatsApp messages to the customer (official WhatsApp Cloud API by Meta).
-    // Fill the keys and set enabled => true. Until then messages are only saved in the job page.
-    'whatsapp' => [
-        'enabled' => false,
-        'token' => '',          // permanent access token
-        'phoneNumberId' => '',  // "Phone number ID" from the Meta dashboard
-        // Approved template with 3 values in the body: {{1}} customer name, {{2}} job number, {{3}} update.
-        // Example body: "Hello {{1}}, update on your service job {{2}}: {{3}}"
-        'template' => '',
-        'templateLang' => 'en',
-        'apiVersion' => 'v21.0',
-    ],
 ];

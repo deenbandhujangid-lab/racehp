@@ -7,6 +7,7 @@ use app\models\LoginForm;
 use app\models\ServiceJob;
 use app\models\Status;
 use app\models\User;
+use app\services\CustomerMessage;
 use app\services\JobService;
 use DomainException;
 use Yii;
@@ -121,6 +122,27 @@ class EngineerController extends BaseApiController
         ]);
     }
 
+    /**
+     * GET /api/v1/engineer/parts
+     * Parts the shop gave to me and how many I still have, plus the latest movements.
+     */
+    public function actionParts()
+    {
+        $items = [];
+        foreach (\app\models\EngineerPart::inHand($this->engineer->id) as $h) {
+            $items[] = ['part_id' => (int) $h->part_id, 'name' => $h->part->name, 'qty' => (int) $h->qty,
+                'price' => (float) $h->part->price];
+        }
+        $history = [];
+        $moves = \app\models\PartMove::find()->with('part', 'job')
+            ->where(['engineer_id' => $this->engineer->id])->orderBy(['id' => SORT_DESC])->limit(30)->all();
+        foreach ($moves as $m) {
+            $history[] = ['name' => $m->part->name, 'qty' => $m->engineerSign() * (int) $m->qty,
+                'text' => $m->engineerText(), 'at' => gmdate('c', $m->created_at)];
+        }
+        return $this->ok(['items' => $items, 'history' => $history]);
+    }
+
     /** GET /api/v1/engineer/my-jobs */
     public function actionMyJobs()
     {
@@ -162,9 +184,15 @@ class EngineerController extends BaseApiController
             'freight' => (float) $job->freight_charge,
             'total' => $job->grandTotal(),
         ];
+        // Links that open WhatsApp with a ready message for the customer. The engineer presses Send.
+        $data['whatsapp'] = [
+            'update_url' => $job->status === 'assigned' ? null : CustomerMessage::url($job, CustomerMessage::update($job)),
+            'invoice_url' => CustomerMessage::url($job, CustomerMessage::invoice($job)),
+        ];
         foreach ($job->charges as $c) {
             $data['charges'][] = ['id' => (int) $c->id, 'type' => $c->type, 'description' => $c->description,
                 'qty' => (float) $c->qty, 'rate' => (float) $c->rate, 'amount' => (float) $c->amount,
+                'from_stock' => (bool) $c->part_id,
                 'can_remove' => $data['can_add_charges'] && (int) $c->added_by === (int) $this->engineer->id];
         }
         foreach ($job->allAttachments() as $a) {
@@ -231,6 +259,17 @@ class EngineerController extends BaseApiController
         });
     }
 
+    /**
+     * POST /api/v1/engineer/jobs/{id}/use-part  {part_id, qty}
+     * Uses a part from my stock on this job. My count goes down by itself.
+     */
+    public function actionUsePart($id)
+    {
+        return $this->act($id, function ($job) {
+            JobService::usePart($job, $this->engineer, (int) $this->body('part_id'), $this->body('qty', 1));
+        });
+    }
+
     /** POST /api/v1/engineer/jobs/{id}/charges/{charge}/delete */
     public function actionRemoveCharge($id, $charge)
     {
@@ -239,11 +278,14 @@ class EngineerController extends BaseApiController
         });
     }
 
-    /** POST /api/v1/engineer/jobs/{id}/invoice - makes the invoice if needed and sends it to the customer */
+    /**
+     * POST /api/v1/engineer/jobs/{id}/invoice - makes the invoice (if it is not made yet).
+     * Nothing is sent: the app opens WhatsApp with whatsapp.invoice_url of the job.
+     */
     public function actionInvoice($id)
     {
         return $this->act($id, function ($job) {
-            JobService::sendInvoice($job, $this->engineer);
+            JobService::generateInvoice($job, $this->engineer);
         });
     }
 
@@ -273,7 +315,9 @@ class EngineerController extends BaseApiController
         }
         $job->refresh();
         return $this->ok(['status' => $job->status, 'status_label' => $job->statusLabel(),
-            'next_statuses' => $job->engineer_id ? $job->nextStatuses() : []]);
+            'next_statuses' => $job->engineer_id ? $job->nextStatuses() : [],
+            // link that opens WhatsApp with a ready message for the customer about the new status
+            'customer_update_url' => $job->engineer_id ? CustomerMessage::url($job, CustomerMessage::update($job)) : null]);
     }
 
     /** Only a job assigned to the logged-in engineer is returned. */

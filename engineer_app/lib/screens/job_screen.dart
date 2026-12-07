@@ -145,6 +145,105 @@ class _JobScreenState extends State<JobScreen> {
     await _run(() => Api.I.upload('$_path/attachments', photoPaths: paths.take(5).toList()), 'Photo uploaded.');
   }
 
+  /// Uses a part from my own stock on this job. My count goes down by itself.
+  Future<void> _usePart() async {
+    if (_busy) return;
+    List<dynamic> parts;
+    setState(() => _busy = true);
+    try {
+      final data = await Api.I.get('engineer/parts') as Map<String, dynamic>;
+      parts = (data['items'] as List?) ?? [];
+    } on ApiException catch (e) {
+      if (mounted) showMessage(context, e.message, error: true);
+      return;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return;
+    if (parts.isEmpty) {
+      showMessage(context, 'You have no parts from the shop right now. Ask the shop to give you the part.', error: true);
+      return;
+    }
+
+    // Step 1: which part.
+    final part = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('Which part did you use?', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          ),
+          for (final p in parts)
+            ListTile(
+              leading: const Icon(Icons.inventory_2_outlined),
+              title: Text(p['name'].toString()),
+              subtitle: Text('Price ${money(p['price'])}'),
+              trailing: Text('${qtyText(p['qty'])} with you',
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              onTap: () => Navigator.pop(ctx, p as Map<String, dynamic>),
+            ),
+        ]),
+      ),
+    );
+    if (part == null || !mounted) return;
+
+    // Step 2: how many.
+    final max = (part['qty'] as num).toInt();
+    var qty = 1;
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setBox) => AlertDialog(
+          title: Text(part['name'].toString()),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('How many did you use? You have $max.'),
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton.filledTonal(
+                onPressed: qty > 1 ? () => setBox(() => qty--) : null,
+                icon: const Icon(Icons.remove),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Text('$qty', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+              ),
+              IconButton.filledTonal(
+                onPressed: qty < max ? () => setBox(() => qty++) : null,
+                icon: const Icon(Icons.add),
+              ),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, qty), child: const Text('Use Part')),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null) return;
+    await _run(() => Api.I.post('$_path/use-part', {'part_id': part['part_id'], 'qty': chosen}),
+        '$chosen x ${part['name']} used. Your stock is updated.');
+  }
+
+  Future<void> _removeCharge(Map<String, dynamic> charge) async {
+    final fromStock = charge['from_stock'] == true;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Remove ${charge['description']}?'),
+        content: Text(fromStock ? 'The part comes back to your stock.' : 'It is removed from the bill.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Back')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    await _run(() => Api.I.post('$_path/charges/${charge['id']}/delete'), 'Removed.');
+  }
+
   Future<void> _openLink(String url) async {
     final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
     if (!ok && mounted) showMessage(context, 'Could not open this on your phone.', error: true);
@@ -154,7 +253,48 @@ class _JobScreenState extends State<JobScreen> {
     final done = await Navigator.of(context).push<bool>(
       MaterialPageRoute(builder: (_) => CompleteScreen(job: _job!)),
     );
-    if (done == true) _load();
+    if (done != true) return;
+    await _load();
+    await _askToTellCustomer(_whatsappUrl('update_url'));
+  }
+
+  /// A link from the server that opens WhatsApp with a ready message for the customer.
+  String? _whatsappUrl(String key) {
+    final links = _job?['whatsapp'];
+    return links is Map ? links[key] as String? : null;
+  }
+
+  /// Accept or change the status, then offer to tell the customer on WhatsApp.
+  Future<void> _changeStatus(String path, Map<String, dynamic>? body, String doneText) async {
+    String? url;
+    await _run(() async {
+      final data = await Api.I.post(path, body);
+      if (data is Map) url = data['customer_update_url'] as String?;
+    }, doneText);
+    await _askToTellCustomer(url);
+  }
+
+  /// Nothing is sent by the system. WhatsApp opens with the message already written
+  /// and the engineer presses Send.
+  Future<void> _askToTellCustomer(String? url) async {
+    if (url == null || !mounted) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tell the customer?'),
+        content: const Text('WhatsApp opens with the update message already written. You only press Send.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not Now')),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.chat),
+            label: const Text('Open WhatsApp'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true) await _openLink(url);
   }
 
   @override
@@ -170,6 +310,8 @@ class _JobScreenState extends State<JobScreen> {
                 _statusBox(job),
                 _customerBox(job),
                 _deviceBox(job),
+                if (job['can_add_charges'] == true || ((job['charges'] as List?) ?? []).isNotEmpty) _partsBox(job),
+                if (job['invoice'] is Map && job['invoice']['can_send'] == true) _invoiceBox(job),
                 if (job['can_add_notes'] == true) _notesBox(),
                 if ((job['work_logs'] as List).isNotEmpty) _logsBox(job),
                 _historyBox(job),
@@ -236,7 +378,7 @@ class _JobScreenState extends State<JobScreen> {
           const SizedBox(height: 14),
           BigButton('Accept Job',
               color: const Color(0xFF16A34A),
-              onPressed: _busy ? null : () => _run(() => Api.I.post('$_path/accept'), 'Job accepted.')),
+              onPressed: _busy ? null : () => _changeStatus('$_path/accept', null, 'Job accepted.')),
           const SizedBox(height: 8),
           OutlinedButton.icon(
             onPressed: _busy ? null : _reject,
@@ -249,7 +391,7 @@ class _JobScreenState extends State<JobScreen> {
           const SizedBox(height: 10),
           if (s == 'on_hold')
             OutlinedButton.icon(
-              onPressed: _busy ? null : () => _run(() => Api.I.post('$_path/status', {'status': s}), 'Work is on hold.'),
+              onPressed: _busy ? null : () => _changeStatus('$_path/status', {'status': s}, 'Work is on hold.'),
               icon: const Icon(Icons.pause),
               label: const Text('Put Work On Hold'),
               style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
@@ -257,7 +399,7 @@ class _JobScreenState extends State<JobScreen> {
           else
             BigButton(_buttonText[s]?.$1 ?? s,
                 icon: _buttonText[s]?.$2,
-                onPressed: _busy ? null : () => _run(() => Api.I.post('$_path/status', {'status': s}), 'Status updated.')),
+                onPressed: _busy ? null : () => _changeStatus('$_path/status', {'status': s}, 'Status updated.')),
         ],
         if (job['can_complete'] == true) ...[
           const SizedBox(height: 10),
@@ -271,6 +413,7 @@ class _JobScreenState extends State<JobScreen> {
     final mobile = job['customer_mobile'].toString();
     final address = (job['address'] ?? '').toString();
     final onsite = job['service_mode'] == 'onsite';
+    final updateUrl = _whatsappUrl('update_url');
     final hello = Uri.encodeComponent(
         'Hello ${job['customer_name']}, I am ${Session.name} from the service center for your service job ${job['job_no']}.');
 
@@ -297,6 +440,20 @@ class _JobScreenState extends State<JobScreen> {
             ),
           ),
         ]),
+        if (updateUrl != null) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _openLink(updateUrl),
+              icon: const Icon(Icons.send),
+              label: const Text('Send Update to Customer (WhatsApp)'),
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
+            ),
+          ),
+          const Text('The message is already written. You only press Send.',
+              style: TextStyle(color: mutedText, fontSize: 12)),
+        ],
         if (onsite && address.isNotEmpty) ...[
           const SizedBox(height: 12),
           const Label('Address'),
@@ -378,6 +535,108 @@ class _JobScreenState extends State<JobScreen> {
           child: Image.network(Api.I.fileUrl(id), headers: Api.I.authHeaders, fit: BoxFit.contain),
         ),
       ),
+    );
+  }
+
+  /// Parts and charges of this job, and the button to use a part from my stock.
+  Widget _partsBox(Map<String, dynamic> job) {
+    final charges = (job['charges'] as List?) ?? [];
+    final canAdd = job['can_add_charges'] == true;
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Parts used', style: TextStyle(fontWeight: FontWeight.w700)),
+        if (charges.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('No parts added yet.', style: TextStyle(color: mutedText, fontSize: 13)),
+          ),
+        for (final c in charges)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(c['description'].toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(
+                    '${c['from_stock'] == true ? 'From my stock' : (c['type'] == 'part' ? 'Part' : 'Other charge')}'
+                    ' · ${qtyText(c['qty'])} x ${money(c['rate'])}',
+                    style: const TextStyle(color: mutedText, fontSize: 13),
+                  ),
+                ]),
+              ),
+              Text(money(c['amount']), style: const TextStyle(fontWeight: FontWeight.w700)),
+              if (c['can_remove'] == true)
+                IconButton(
+                  onPressed: _busy ? null : () => _removeCharge(c as Map<String, dynamic>),
+                  icon: const Icon(Icons.close),
+                  color: Colors.red.shade700,
+                  tooltip: 'Remove',
+                ),
+            ]),
+          ),
+        if (canAdd) ...[
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: _busy ? null : _usePart,
+            icon: const Icon(Icons.inventory_2_outlined),
+            label: const Text('Use a Part from My Stock'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+          ),
+          const SizedBox(height: 4),
+          const Text('Your stock count goes down by itself and the part is added to the bill.',
+              style: TextStyle(color: mutedText, fontSize: 12)),
+        ],
+      ]),
+    );
+  }
+
+  /// Invoice: make it, then send it to the customer by hand from WhatsApp.
+  Widget _invoiceBox(Map<String, dynamic> job) {
+    final inv = job['invoice'] as Map<String, dynamic>;
+    final invoiceNo = inv['invoice_no'] as String?;
+    final sendUrl = _whatsappUrl('invoice_url');
+    Widget row(String label, dynamic amount, {bool bold = false}) => Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Text(label, style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w400, fontSize: bold ? 17 : 14)),
+            Text(money(amount), style: TextStyle(fontWeight: bold ? FontWeight.w800 : FontWeight.w400, fontSize: bold ? 17 : 14)),
+          ]),
+        );
+    return Box(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(invoiceNo == null ? 'Invoice' : 'Invoice · $invoiceNo', style: const TextStyle(fontWeight: FontWeight.w700)),
+        row('Service charge', inv['service_charge']),
+        row('Parts', inv['parts']),
+        row('Other charges', inv['other']),
+        row('Freight', inv['freight']),
+        const Divider(height: 16),
+        row('Total', inv['total'], bold: true),
+        const SizedBox(height: 12),
+        if (invoiceNo == null)
+          BigButton('Make Invoice',
+              icon: Icons.receipt_long,
+              onPressed: _busy ? null : () => _run(() => Api.I.post('$_path/invoice'), 'Invoice is ready. Now send it to the customer.'))
+        else ...[
+          if (sendUrl != null)
+            BigButton('Send Invoice on WhatsApp',
+                icon: Icons.send, color: const Color(0xFF16A34A), onPressed: () => _openLink(sendUrl)),
+          if (inv['url'] != null) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => _openLink(inv['url'].toString()),
+              icon: const Icon(Icons.receipt_long),
+              label: const Text('View Invoice'),
+            ),
+          ],
+        ],
+        const SizedBox(height: 6),
+        Text(
+          invoiceNo == null
+              ? 'First make the invoice, then send it to the customer on WhatsApp.'
+              : 'WhatsApp opens with the invoice message already written. You only press Send.',
+          style: const TextStyle(color: mutedText, fontSize: 12),
+        ),
+      ]),
     );
   }
 

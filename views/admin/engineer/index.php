@@ -3,6 +3,7 @@
  * @var yii\web\View $this
  * @var app\models\User[] $engineers
  * @var array $categories
+ * @var array $partsInHand  engineer id => number of parts in hand
  */
 
 use app\models\EngineerProfile;
@@ -22,7 +23,7 @@ $availColor = ['available' => 'success', 'busy' => 'warning', 'on_leave' => 'sec
     <div class="table-responsive">
         <table class="table table-hover mb-0">
             <thead>
-            <tr><th>Engineer</th><th>Type</th><th>Can repair</th><th>Availability</th><th>Current job</th><th>Login</th><th></th></tr>
+            <tr><th>Engineer</th><th>Type</th><th>Can repair</th><th>Availability</th><th>Current job</th><th>Parts in hand</th><th>Login</th><th></th></tr>
             </thead>
             <tbody>
             <?php foreach ($engineers as $e): $p = $e->profile; ?>
@@ -44,6 +45,10 @@ $availColor = ['available' => 'success', 'busy' => 'warning', 'on_leave' => 'sec
                         <?php endforeach ?>
                         <?php if (!$e->activeJobs): ?><span class="muted">No job in hand</span><?php endif ?>
                     </td>
+                    <td class="small text-nowrap">
+                        <b><?= (int) ($partsInHand[$e->id] ?? 0) ?></b>
+                        <?php if ($e->is_active): ?>&middot; <a href="<?= Url::to(['/admin/part/index', 'engineer' => $e->id, '#' => 'give']) ?>">Give parts</a><?php endif ?>
+                    </td>
                     <td><span class="badge rounded-pill text-bg-<?= $e->is_active ? 'success' : 'secondary' ?>"><?= $e->is_active ? 'Active' : 'Inactive' ?></span></td>
                     <td class="text-end text-nowrap">
                         <a class="btn btn-sm btn-outline-primary" href="<?= Url::to(['update', 'id' => $e->id]) ?>">Edit</a>
@@ -54,7 +59,7 @@ $availColor = ['available' => 'success', 'busy' => 'warning', 'on_leave' => 'sec
                 </tr>
             <?php endforeach ?>
             <?php if (!$engineers): ?>
-                <tr><td colspan="7" class="text-center muted py-5">No engineers yet. Press “Add Engineer”.</td></tr>
+                <tr><td colspan="8" class="text-center muted py-5">No engineers yet. Press “Add Engineer”.</td></tr>
             <?php endif ?>
             </tbody>
         </table>

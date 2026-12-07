@@ -4,10 +4,12 @@
  *
  * @var yii\web\View $this
  * @var app\models\ServiceJob $job
+ * @var app\models\EngineerPart[] $myParts  parts I have in hand
  */
 
 use app\helpers\H;
 use app\models\Status;
+use app\services\CustomerMessage;
 use yii\helpers\Html;
 use yii\helpers\Url;
 
@@ -74,6 +76,12 @@ if ($pos === false) {
 
         <?php if ($job->canComplete()): ?>
             <a class="btn btn-success btn-big" href="<?= Url::to(['complete', 'id' => $job->id]) ?>">✔ Complete Job</a>
+        <?php endif ?>
+
+        <?php $updateUrl = $job->status === 'assigned' ? null : CustomerMessage::url($job, CustomerMessage::update($job)) ?>
+        <?php if ($updateUrl): ?>
+            <a class="btn btn-success" target="_blank" rel="noopener" href="<?= Html::encode($updateUrl) ?>">💬 Send this update to customer (WhatsApp)</a>
+            <div class="muted small text-center" style="margin-top: -.25rem">The message is already written. You only press Send.</div>
         <?php endif ?>
 
         <?php if ($job->status === 'work_completed'): ?>
@@ -152,12 +160,12 @@ if ($pos === false) {
             <div class="d-flex justify-content-between align-items-center border-bottom py-2">
                 <div>
                     <div><?= Html::encode($ch->description) ?></div>
-                    <div class="muted small"><?= $ch->type === 'part' ? 'Part' : 'Other charge' ?> &middot; <?= (float) $ch->qty ?> x <?= H::money($ch->rate) ?></div>
+                    <div class="muted small"><?= $ch->part_id ? 'From my stock' : ($ch->type === 'part' ? 'Part' : 'Other charge') ?> &middot; <?= (float) $ch->qty ?> x <?= H::money($ch->rate) ?></div>
                 </div>
                 <div class="d-flex align-items-center gap-2">
                     <b><?= H::money($ch->amount) ?></b>
                     <?php if ($working && (int) $ch->added_by === (int) Yii::$app->user->id): ?>
-                        <?= Html::beginForm(['charge-remove', 'id' => $job->id, 'charge' => $ch->id], 'post', ['onsubmit' => "return confirm('Remove this charge?')"]) ?>
+                        <?= Html::beginForm(['charge-remove', 'id' => $job->id, 'charge' => $ch->id], 'post', ['onsubmit' => "return confirm('" . ($ch->part_id ? 'Remove this part? It comes back to your stock.' : 'Remove this charge?') . "')"]) ?>
                         <button class="btn btn-sm btn-outline-danger" title="Remove">✖</button>
                         <?= Html::endForm() ?>
                     <?php endif ?>
@@ -167,6 +175,27 @@ if ($pos === false) {
         <?php if (!$charges): ?><div class="muted small mb-2">No parts or charges added yet.</div><?php endif ?>
 
         <?php if ($working): ?>
+            <div class="border rounded p-2 mt-3" id="usePart">
+                <div class="fw-semibold mb-2">🧰 Use a part from my stock</div>
+                <?php if ($myParts): ?>
+                    <?php
+                    $options = [];
+                    foreach ($myParts as $mp) {
+                        $options[$mp->part_id] = $mp->part->name . ' (' . (int) $mp->qty . ' with you) - ' . H::money($mp->part->price);
+                    }
+                    ?>
+                    <?= Html::beginForm(['part-use', 'id' => $job->id], 'post', ['class' => 'row g-2']) ?>
+                    <div class="col-12"><?= Html::dropDownList('part_id', null, $options, ['class' => 'form-select', 'prompt' => 'Select part', 'required' => true]) ?></div>
+                    <div class="col-4"><?= Html::input('number', 'qty', 1, ['class' => 'form-control', 'min' => 1, 'step' => 1, 'required' => true, 'title' => 'Quantity']) ?></div>
+                    <div class="col-8 d-grid"><button class="btn btn-primary fw-bold">Use Part</button></div>
+                    <?= Html::endForm() ?>
+                    <div class="muted small mt-2">Your stock count goes down by itself and the part is added to the bill.</div>
+                <?php else: ?>
+                    <div class="muted small">You have no parts from the shop right now. Ask the shop to give you the part.</div>
+                <?php endif ?>
+            </div>
+
+            <div class="fw-semibold mt-3">Add another part or charge</div>
             <?= Html::beginForm(['charge-add', 'id' => $job->id], 'post', ['class' => 'row g-2 mt-1']) ?>
             <div class="col-12"><?= Html::dropDownList('type', 'part', ['part' => 'Part', 'other' => 'Other charge'], ['class' => 'form-select']) ?></div>
             <div class="col-12"><?= Html::textInput('description', '', ['class' => 'form-control', 'placeholder' => 'Name, e.g. 500GB SSD', 'required' => true, 'maxlength' => 200]) ?></div>
@@ -189,16 +218,18 @@ if ($pos === false) {
         <div class="d-flex justify-content-between fw-bold fs-5 border-top mt-2 pt-2"><span>Total</span><span><?= H::money($job->grandTotal()) ?></span></div>
 
         <div class="d-grid gap-2 mt-3">
-            <?= Html::beginForm(['invoice-send', 'id' => $job->id], 'post', ['class' => 'd-grid']) ?>
-            <button class="btn btn-primary btn-big">🧾 <?= $job->invoice_no ? 'Send Invoice Again' : 'Make and Send Invoice' ?></button>
-            <?= Html::endForm() ?>
             <?php if ($job->invoice_no): ?>
-                <?php $invLink = Url::to(['/site/invoice', 'token' => $job->invoice_token], true) ?>
-                <a class="btn btn-outline-primary" target="_blank" href="<?= Html::encode($invLink) ?>">View Invoice</a>
-                <a class="btn btn-outline-success" target="_blank" rel="noopener" href="<?= Html::encode(H::waUrl($c->mobile, "Hello {$c->name}, your invoice {$job->invoice_no} for job {$job->job_no} is ready. Total: Rs. " . number_format($job->grandTotal(), 2) . ". View invoice: $invLink")) ?>">💬 Send from my WhatsApp</a>
+                <a class="btn btn-success btn-big" target="_blank" rel="noopener" href="<?= Html::encode(CustomerMessage::url($job, CustomerMessage::invoice($job))) ?>">💬 Send Invoice on WhatsApp</a>
+                <a class="btn btn-outline-primary" target="_blank" href="<?= Url::to(['/site/invoice', 'token' => $job->invoice_token]) ?>">View Invoice</a>
+            <?php else: ?>
+                <?= Html::beginForm(['invoice-generate', 'id' => $job->id], 'post', ['class' => 'd-grid']) ?>
+                <button class="btn btn-primary btn-big">🧾 Make Invoice</button>
+                <?= Html::endForm() ?>
             <?php endif ?>
         </div>
-        <div class="muted small mt-2">If a charge is wrong, ask the shop to correct it, then send the invoice again.</div>
+        <div class="muted small mt-2"><?= $job->invoice_no
+            ? 'WhatsApp opens with the invoice message already written, you only press Send. If a charge is wrong, ask the shop to correct it, then send the invoice again.'
+            : 'First make the invoice, then send it to the customer on WhatsApp.' ?></div>
     </div>
 <?php endif ?>
 

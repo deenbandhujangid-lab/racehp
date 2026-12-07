@@ -14,6 +14,7 @@ use app\models\JobForm;
 use app\models\JobStatusHistory;
 use app\models\JobWorkLog;
 use app\models\Notification;
+use app\models\Part;
 use app\models\ServiceJob;
 use app\models\Status;
 use app\models\User;
@@ -183,19 +184,17 @@ class JobService
                 $job->status = 'accepted';
                 $job->save(false);
                 self::history($job, $engineer, 'Job accepted');
-                Notification::toAdmins("{$engineer->name} accepted job {$job->job_no}", 'admin/job/view:' . $job->id);
+                Notification::toAdmins("{$engineer->name} accepted job {$job->job_no} of {$job->customer->name}", 'admin/job/view:' . $job->id);
             } else {
                 // Back to the Super Admin's "Needs Assignment" list.
                 $job->engineer_id = null;
                 $job->status = 'needs_assignment';
                 $job->save(false);
                 self::history($job, $engineer, "Job rejected by {$engineer->name}: $reason");
-                Notification::toAdmins("{$engineer->name} rejected job {$job->job_no}", 'admin/job/view:' . $job->id);
+                Notification::toAdmins("{$engineer->name} rejected job {$job->job_no} of {$job->customer->name}: $reason - please assign another engineer",
+                    'admin/job/view:' . $job->id);
             }
         });
-        if ($accept) {
-            self::tellCustomer($job, $engineer);
-        }
     }
 
     /** Engineer moves the job to the next status. Only the allowed next step is accepted. */
@@ -209,8 +208,8 @@ class JobService
             $job->status = $status;
             $job->save(false);
             self::history($job, $engineer, $note ?: null);
+            self::tellAdmins($job, $engineer, $note);
         });
-        self::tellCustomer($job, $engineer);
     }
 
     public static function addNote(ServiceJob $job, User $engineer, string $note): void
@@ -265,13 +264,13 @@ class JobService
             $job->status = $resolved ? 'work_completed' : 'revisit_required';
             $job->save(false);
             self::history($job, $engineer, $resolved ? 'Completion submitted for review' : 'Revisit required: ' . $form->revisit_reason);
+            $what = "{$job->category->name} job {$job->job_no} of {$job->customer->name}";
             Notification::toAdmins(
-                $resolved ? "Job {$job->job_no} completed by {$engineer->name} - please review"
-                    : "Job {$job->job_no} needs a revisit",
+                $resolved ? "{$engineer->name} completed the work of $what - please review and close"
+                    : "{$engineer->name} could not finish $what, a revisit is needed: {$form->revisit_reason}",
                 'admin/job/view:' . $job->id
             );
         });
-        self::tellCustomer($job, $engineer);
     }
 
     // ------------------------------------------------- Super Admin job actions
@@ -289,6 +288,7 @@ class JobService
             AuditLog::add('job_closed', 'job', $job->id, $job->job_no);
         });
         // The invoice is made automatically when there is something to bill.
+        // It is sent to the customer by hand from WhatsApp (see CustomerMessage).
         if (!$job->invoice_no && $job->grandTotal() > 0) {
             self::generateInvoice($job, $admin);
         }
@@ -370,7 +370,51 @@ class JobService
         return $charge;
     }
 
-    /** An engineer can remove only the lines that engineer added. */
+    /**
+     * The engineer uses a part from his/her own stock on this job.
+     * The engineer's count goes down by itself and the part is added to the job's charges
+     * at the price the Super Admin has set.
+     */
+    public static function usePart(ServiceJob $job, User $engineer, int $partId, $qty): JobCharge
+    {
+        self::mustOwn($job, $engineer);
+        self::mustEditCharges($job, $engineer);
+        $qty = PartService::wholeNumber($qty, 1);
+        $part = Part::findOne($partId);
+        if (!$part) {
+            throw new DomainException('Please select a part.');
+        }
+        $charge = self::transaction(function () use ($job, $engineer, $part, $qty) {
+            PartService::useFromEngineer($engineer, $part, $qty, $job->id);
+            $charge = new JobCharge([
+                'job_id' => $job->id,
+                'type' => 'part',
+                'description' => $part->name,
+                'qty' => $qty,
+                'rate' => (float) $part->price,
+                'amount' => round($qty * (float) $part->price, 2),
+                'added_by' => $engineer->id,
+                'part_id' => $part->id,
+                'stock_engineer_id' => $engineer->id,
+            ]);
+            $charge->save(false);
+
+            $left = PartService::qtyWith($engineer->id, $part->id);
+            Notification::toAdmins(
+                "{$engineer->name} used $qty x {$part->name} on job {$job->job_no} of {$job->customer->name}. "
+                . ($left ? "$left left with {$engineer->name}." : "{$engineer->name} has no {$part->name} left."),
+                'admin/job/view:' . $job->id
+            );
+            return $charge;
+        });
+        unset($job->charges);
+        return $charge;
+    }
+
+    /**
+     * An engineer can remove only the lines that engineer added.
+     * A part that came from an engineer's stock goes back to that engineer.
+     */
     public static function removeCharge(ServiceJob $job, User $user, int $chargeId): void
     {
         self::mustEditCharges($job, $user);
@@ -378,11 +422,17 @@ class JobService
         if (!$user->isAdmin()) {
             $where['added_by'] = $user->id;
         }
-        $charge = JobCharge::findOne($where);
-        if (!$charge) {
-            throw new DomainException('This charge cannot be removed.');
-        }
-        $charge->delete();
+        self::transaction(function () use ($where, $job, $user) {
+            $charge = JobCharge::findOne($where);
+            // delete() tells how many rows went, so a double click cannot give the part back twice.
+            if (!$charge || !$charge->delete()) {
+                throw new DomainException('This charge cannot be removed.');
+            }
+            if ($charge->part_id && $charge->stock_engineer_id) {
+                PartService::cancelUse((int) $charge->stock_engineer_id, (int) $charge->part_id, (int) $charge->qty,
+                    $job->id, $user->id);
+            }
+        });
         unset($job->charges);
     }
 
@@ -405,9 +455,15 @@ class JobService
         AuditLog::add('job_charges', 'job', $job->id, "service {$job->service_charge}, freight {$job->freight_charge}");
     }
 
-    /** Gives the job an invoice number (only once) and tells the customer on WhatsApp. */
-    public static function generateInvoice(ServiceJob $job, User $admin): void
+    /**
+     * Gives the job an invoice number (only once). The Super Admin or the job's engineer can do it.
+     * Nothing is sent: the invoice goes to the customer by hand from WhatsApp (see CustomerMessage).
+     */
+    public static function generateInvoice(ServiceJob $job, User $user): void
     {
+        if (!$user->isAdmin()) {
+            self::mustOwn($job, $user);
+        }
         if ($job->invoice_no) {
             return;
         }
@@ -430,34 +486,6 @@ class JobService
             $job->save(false);
             AuditLog::add('invoice_created', 'job', $job->id, $job->invoice_no);
         });
-
-        self::invoiceMessage($job);
-    }
-
-    /**
-     * Sends the invoice to the customer on WhatsApp. The Super Admin or the job's engineer can do it,
-     * as many times as needed (for example after the charges were updated).
-     * The invoice is made first if it does not exist yet.
-     */
-    public static function sendInvoice(ServiceJob $job, User $user): void
-    {
-        if (!$user->isAdmin()) {
-            self::mustOwn($job, $user);
-        }
-        if (!$job->invoice_no) {
-            self::generateInvoice($job, $user); // this also sends the message
-            return;
-        }
-        self::invoiceMessage($job);
-    }
-
-    private static function invoiceMessage(ServiceJob $job): void
-    {
-        $text = "Your invoice {$job->invoice_no} is ready. Total amount: Rs. " . number_format($job->grandTotal(), 2) . '.';
-        if (Yii::$app instanceof \yii\web\Application) {
-            $text .= ' View invoice: ' . \yii\helpers\Url::to(['/site/invoice', 'token' => $job->invoice_token], true);
-        }
-        WhatsApp::notify($job->customer->mobile, $job->customer->name, $job->job_no, $text, $job->id);
     }
 
     private static function mustEditCharges(ServiceJob $job, User $user): void
@@ -471,25 +499,33 @@ class JobService
         }
     }
 
-    /** WhatsApp message to the customer after the engineer changes the status. */
-    private static function tellCustomer(ServiceJob $job, User $engineer): void
+    /**
+     * Alert (bell) for the Super Admin when the engineer moves the job forward:
+     * who did what, for which customer, on which job.
+     */
+    private static function tellAdmins(ServiceJob $job, User $engineer, ?string $note): void
     {
+        $name = $engineer->name;
+        $customer = $job->customer->name;
+        $device = $job->category->name;
         $messages = [
-            'accepted' => "Engineer {$engineer->name} has accepted your job and will start soon.",
-            'on_the_way' => "Engineer {$engineer->name} is on the way to you.",
-            'reached_customer' => "Engineer {$engineer->name} has reached your location.",
-            'work_started' => 'The engineer has started the work.',
-            'device_received' => 'We have received your device at the shop.',
-            'diagnosis_started' => 'The engineer has started checking your device.',
-            'work_in_progress' => 'The repair work on your device is in progress.',
-            'on_hold' => 'The work is on hold for now. We will update you soon.',
-            'work_resumed' => 'The work has started again.',
-            'work_completed' => 'The work is completed. Thank you!',
-            'revisit_required' => 'One more visit is needed to finish the work. We will contact you.',
+            'on_the_way' => "$name is on the way to $customer",
+            'reached_customer' => "$name reached the location of $customer",
+            'work_started' => "$name started the $device work for $customer",
+            'device_received' => "$name received the $device of $customer at the shop",
+            'diagnosis_started' => "$name started checking the $device of $customer",
+            'work_in_progress' => "$name started the $device repair work for $customer",
+            'on_hold' => "$name put the work for $customer on hold",
+            'work_resumed' => "$name started the work for $customer again",
         ];
-        if (isset($messages[$job->status])) {
-            WhatsApp::notify($job->customer->mobile, $job->customer->name, $job->job_no, $messages[$job->status], $job->id);
+        if (!isset($messages[$job->status])) {
+            return;
         }
+        $text = $messages[$job->status] . " - job {$job->job_no}";
+        if ($note) {
+            $text .= ". Note: $note";
+        }
+        Notification::toAdmins($text, 'admin/job/view:' . $job->id);
     }
 
     // ---------------------------------------------------------------- Helpers

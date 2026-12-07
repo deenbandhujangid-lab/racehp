@@ -14,6 +14,8 @@ namespace app\models;
  * @property float $amount
  * @property int $added_by
  * @property int $created_at
+ * @property int $part_id            set when the part came from an engineer's stock
+ * @property int $stock_engineer_id  the engineer whose stock it came from
  * @property User $addedBy
  */
 class JobCharge extends BaseRecord

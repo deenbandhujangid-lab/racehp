@@ -44,7 +44,7 @@ class JobController extends Controller
             ],
             'verbs' => [
                 'class' => VerbFilter::class,
-                'actions' => array_fill_keys(['accept', 'reject', 'status', 'note', 'photo', 'charge-add', 'charge-remove', 'invoice-send'], ['post']),
+                'actions' => array_fill_keys(['accept', 'reject', 'status', 'note', 'photo', 'charge-add', 'charge-remove', 'part-use', 'invoice-generate'], ['post']),
             ],
         ];
     }
@@ -72,14 +72,17 @@ class JobController extends Controller
 
     public function actionView($id)
     {
-        return $this->render('view', ['job' => $this->find($id)]);
+        return $this->render('view', [
+            'job' => $this->find($id),
+            'myParts' => \app\models\EngineerPart::inHand($this->me()->id),
+        ]);
     }
 
     public function actionAccept($id)
     {
         return $this->do($id, function ($job) {
             JobService::respond($job, $this->me(), true);
-            return 'Job accepted.';
+            return 'Job accepted. Tell the customer with the green WhatsApp button.';
         });
     }
 
@@ -101,7 +104,7 @@ class JobController extends Controller
         return $this->do($id, function ($job) {
             $status = (string) Yii::$app->request->post('status');
             JobService::changeStatus($job, $this->me(), $status, trim((string) Yii::$app->request->post('note')) ?: null);
-            return 'Status updated: ' . Status::label($status);
+            return 'Status updated: ' . Status::label($status) . '. Tell the customer with the green WhatsApp button.';
         });
     }
 
@@ -131,6 +134,16 @@ class JobController extends Controller
         });
     }
 
+    /** Uses a part from the engineer's own stock. The count goes down by itself. */
+    public function actionPartUse($id)
+    {
+        return $this->do($id, function ($job) {
+            $post = Yii::$app->request;
+            $charge = JobService::usePart($job, $this->me(), (int) $post->post('part_id'), $post->post('qty'));
+            return (float) $charge->qty . ' x ' . $charge->description . ' used. Your stock is updated.';
+        });
+    }
+
     public function actionChargeRemove($id, $charge)
     {
         return $this->do($id, function ($job) use ($charge) {
@@ -139,12 +152,12 @@ class JobController extends Controller
         });
     }
 
-    /** Makes the invoice if needed and sends it to the customer on WhatsApp. */
-    public function actionInvoiceSend($id)
+    /** Makes the invoice. The engineer then sends it to the customer from WhatsApp. */
+    public function actionInvoiceGenerate($id)
     {
         return $this->do($id, function ($job) {
-            JobService::sendInvoice($job, $this->me());
-            return "Invoice {$job->invoice_no} is ready and sent to the customer.";
+            JobService::generateInvoice($job, $this->me());
+            return "Invoice {$job->invoice_no} is ready. Now send it to the customer with the green WhatsApp button.";
         });
     }
 
